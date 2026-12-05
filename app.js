@@ -253,20 +253,25 @@ async function vResumen() {
   const tipos = { text: 'Texto', audio: 'Audio', image: 'Imagen', document: 'Documento', video: 'Video', sticker: 'Sticker' };
   const tiposItems = (s.tipos || []).map((t) => ({ label: tipos[t.tipo] || t.tipo, n: t.n }));
   after = () => {
+    const v = $('#view');
+    $$('.bar-row', v).forEach((el) => { const t = el.querySelector('span').textContent; Drill.tap(el, 'Ver ' + t, () => verLista(`Hablan de: ${t}`, async () => (await contactos()).filter((c) => String(c.tema ?? '') === t).map((c) => persona(c, c.ultimo_msg, rel(c.ultimo))))); });
+    Drill.donut($('.donut', v), (label) => { const k = Object.keys(tipos).find((x) => tipos[x] === label) || label; verMensajes(`Mensajes de tipo ${label.toLowerCase()}`, (m) => m.tipo_mensaje === k); });
+    $$('a.kpi', v).forEach((a) => a.addEventListener('click', () => { const t = a.textContent; if (/Sin atender/.test(t)) { S.list.filtro = 'no_atendido'; S.list.page = 0; } else if (/Vecinos|Mensajes/.test(t)) { S.list.filtro = 'todos'; S.list.page = 0; } else if (/Mediaciones/.test(t)) S.deFiltro = 'mediacion'; else if (/Derivados/.test(t)) S.deFiltro = 'coordinacion'; }));
     if (!window.Chart) return;
     const dark = curTheme() === 'dark', grid = dark ? 'rgba(255,255,255,.08)' : 'rgba(31,58,95,.08)', tick = dark ? '#a2afc0' : '#5d646d';
     const base = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false }, ticks: { color: tick, maxRotation: 0, autoSkip: true } }, y: { beginAtZero: true, grid: { color: grid }, ticks: { color: tick, precision: 0 } } } };
     const c1 = $('#chDiario'), c2 = $('#chHoras');
     if (c1) {
       const rows = S.mes ? diasDelMes(S.mes, s.diario) : s.meses.map((m) => ({ dia: m.mes, mensajes: m.mensajes, vecinos: m.vecinos }));
+      const tocarDia = (i) => { const r = rows[i]; if (!Number(r.mensajes)) return; if (S.mes) { const k = String(r.dia).slice(0, 10); verLista(`Escribieron el ${Number(k.slice(8))} de ${MESES[Number(k.slice(5, 7)) - 1]}`, async (av) => porPersona((await mensajes(av)).filter((m) => diaDe(m.created_at) === k))); } else verMensajes(`Escribieron en ${mesNombre(r.dia)}`, (m) => mesDe(m.created_at) === r.dia); };
       S.charts.push(new Chart(c1, { type: S.mes ? 'bar' : 'line', data: { labels: rows.map((r) => S.mes ? Number(String(r.dia).slice(8, 10)) : cap(MESES[Number(r.dia.slice(5)) - 1]).slice(0, 3)),
         datasets: [{ label: 'Vecinos', data: rows.map((r) => r.vecinos), backgroundColor: cssv('--ch-v'), borderColor: cssv('--ch-v'), borderRadius: 4, tension: .3 },
           { label: 'Mensajes', data: rows.map((r) => r.mensajes), backgroundColor: cssv('--ch-m'), borderColor: cssv('--ch-m'), borderRadius: 4, tension: .3 }] },
-        options: { ...base, plugins: { legend: { display: true, labels: { color: tick, boxWidth: 12 } } } } }));
+        options: Drill.chart({ ...base, plugins: { legend: { display: true, labels: { color: tick, boxWidth: 12 } } } }, c1, tocarDia) }));
     }
     if (c2) {
       const h = Array.from({ length: 24 }, (_, i) => (s.horas.find((x) => x.hora === i) || { n: 0 }).n);
-      S.charts.push(new Chart(c2, { type: 'bar', data: { labels: h.map((_, i) => i), datasets: [{ data: h, backgroundColor: cssv('--c1'), borderRadius: 3 }] }, options: base }));
+      S.charts.push(new Chart(c2, { type: 'bar', data: { labels: h.map((_, i) => i), datasets: [{ data: h, backgroundColor: cssv('--c1'), borderRadius: 3 }] }, options: Drill.chart(base, c2, (i) => { if (h[i]) verMensajes(`Escribieron a las ${i} h`, (m) => horaDe(m.created_at) === i); }) }));
     }
   };
   const hayDatos = Number(s.mensajes) > 0;
@@ -290,6 +295,45 @@ async function vResumen() {
       <p class="note">El Asistente atiende todos los días a toda hora. Los audios y fotos también se entienden.</p></section>
   </div>` : `<section class="card"><div class="empty">${ico('empty', 44)}No hay consultas ${esc(enPeriodo())}${S.pruebas ? '' : ' de vecinos (las pruebas del equipo están ocultas)'}.</div></section>`}`;
 }
+
+/* ---------- detalle tocable: quién está detrás de cada número ---------- */
+let gCache = null;
+const mesDe = (iso) => dayKey(new Date(iso)).split('/').reverse().slice(0, 2).join('-');
+const diaDe = (iso) => dayKey(new Date(iso)).split('/').reverse().join('-');
+const horaDe = (iso) => Number(hhmm(new Date(iso)).slice(0, 2)) % 24;
+const demasiados = (n) => Object.assign(new Error('tope'), { aviso: `Este período tiene ${num(n)} contactos y es demasiado para juntar sus mensajes desde acá. Elegí un mes con menos movimiento. Para los meses grandes hace falta un cambio en el servidor que todavía no está hecho.` });
+async function contactos(tope) {
+  const out = [];
+  for (let page = 0; page < 50; page++) { const d = await api('list', { ...per(), filtro: 'todos', page, size: 200 }); if (tope && d.total > tope) throw demasiados(d.total); out.push(...d.rows); if (out.length >= d.total || !d.rows.length) break; }
+  cacheRows(out); return out;
+}
+/* mensajes del período, juntados con las mismas consultas de la ficha (de a 6) */
+async function mensajes(avisar) {
+  const key = S.mes + '|' + S.pruebas;
+  if (gCache && gCache.key === key && Date.now() - gCache.t < 60000) return gCache.v;
+  const cs = await contactos(300), v = []; let i = 0, hechos = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (i < cs.length) { const c = cs[i++]; const d = await api('detail', { telefono: c.telefono }); d.mensajes.forEach((m) => { if (!S.mes || mesDe(m.created_at) === S.mes) v.push({ ...m, c }); }); avisar(`Buscando… ${++hechos} de ${cs.length}`); }
+  }));
+  v.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  gCache = { key, t: Date.now(), v }; return v;
+}
+const persona = (c, text, when) => ({ tel: c.telefono, name: c.nombre, phone: phoneFmt(c.telefono), text, when });
+const textoDe = (m) => (m.mensaje_usuario && ['text', 'audio'].includes(m.tipo_mensaje) ? m.mensaje_usuario : `[${m.tipo_mensaje}]`).slice(0, 140);
+function porPersona(ms) {
+  const g = new Map(); ms.forEach((m) => { const k = m.c.telefono; if (!g.has(k)) g.set(k, []); g.get(k).push(m); });
+  return [...g.values()].map((l) => persona(l[0].c, textoDe(l[0]), `${l.length} ${l.length === 1 ? 'mensaje' : 'mensajes'} · ${rel(l[0].created_at)}`));
+}
+const verLista = (title, load, unit) => Drill.open({ title, sub: enPeriodo(), unit, load, pick: (x) => openDrawer(x.tel) });
+const verMensajes = (title, test) => verLista(title, async (av) => porPersona((await mensajes(av)).filter(test)));
+/* misma clasificación por palabras que usa la Auditoría en el servidor */
+const llano = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+const TEMA_RE = [[/buzon|propuest|proponer|tu norma/, 'Propuestas / Buzón'], [/mediaci|conflicto|me amenaz|pelea/, 'Mediación'], [/audiencia|banca abierta|stand/, 'Audiencias y participación'], [/ordenanza|esta permitido|se puede|norma/, 'Ordenanzas'], [/concejal|bloque|presidente|autoridad/, 'Concejales y autoridades'], [/comision/, 'Comisiones'], [/sesion|sesiona/, 'Sesiones'], [/vecinal/, 'Centros vecinales'], [/bache|luminaria|alumbrado|basura|cloaca|residuos/, 'Reclamos del Municipio'], [/colectivo|linea|transporte/, 'Colectivos'], [/horario|direccion|donde queda|donde esta/, 'Horarios y ubicación']];
+const RESP_RE = [[/no es una funcion del concejo/, 'Aclara que no es función del Concejo'], [/no tengo (esa )?informacion|no lo tengo cargado|no tengo cargad|no figura/, 'Dice que no tiene la información'], [/apartidario|opiniones politicas/, 'Se declara apartidario'], [/911|emergencia/, 'Pasa números de emergencia'], [/mediacion/, 'Explica la Mediación'], [/buzon/, 'Ofrece el Buzón «Tu norma, tu ciudad»'], [/coordinacion general|5042325|wa\.me/, 'Pasa el contacto de Coordinación'], [/buscador|digesto|ordenanza/, 'Orienta sobre ordenanzas / buscadores'], [/concejal|bloque|comision|presid/, 'Informa de concejales o comisiones'], [/sesion/, 'Informa de sesiones'], [/puedo ayudarte con/, 'Saluda y presenta el menú']];
+const temaDe = (m) => { const q = llano(m.mensaje_usuario); return (TEMA_RE.find(([r]) => r.test(q)) || [0, q.length < 25 ? 'Saludos y mensajes cortos' : 'Otras consultas'])[1]; };
+const respDe = (m) => { const r = llano(m.respuesta_ai); return (RESP_RE.find(([x]) => x.test(r)) || [0, 'Otras respuestas'])[1]; };
+const clavePreg = (t) => llano(t).replace(/[^a-z0-9 ]/g, '');
+const esTexto = (m) => m.tipo_mensaje === 'text';
 
 /* ---------- Vecinos ---------- */
 function rowHTML(r) {
@@ -368,7 +412,10 @@ async function vBuzon() {
 async function vOrds() {
   const [d, st] = await Promise.all([api('ords', per()), S.meses ? null : api('stats', per())]);
   if (st) { S.meses = st.meses; S.pruebasOcultas = Number(st.pruebas_ocultas) || 0; }
-  after = () => $$('#view [data-tel]').forEach((b) => b.addEventListener('click', () => openDrawer(b.dataset.tel)));
+  after = () => {
+    $$('#view [data-tel]').forEach((b) => b.addEventListener('click', () => openDrawer(b.dataset.tel)));
+    const t = $('#view table'); if (t) $$('tbody tr', t).forEach((tr, i) => { const n = d.ranking[i].numero; Drill.tap(tr.cells[0], 'Ver quiénes la consultaron', () => verLista(`Consultaron la ordenanza ${n}`, async () => d.recientes.filter((r) => String(r.numero) === String(n)).map((r) => ({ tel: r.telefono, name: r.nombre, phone: phoneFmt(r.telefono), when: txtFecha(r.fecha) })), ['consulta reciente', 'consultas recientes'])); tr.cells[0].style.textDecoration = 'underline'; });
+  };
   const rk = d.ranking.map((r) => `<tr><td><b>N.º ${esc(r.numero)}</b></td><td class="n">${num(r.n)}</td><td class="n">${num(r.vecinos)}</td><td>${esc(txtFecha(r.ultima))}</td></tr>`).join('');
   const rc = d.recientes.map((r) => `<tr><td>${esc(txtFecha(r.fecha))}</td><td><b>N.º ${esc(r.numero)}</b></td><td>${esc(r.nombre || 'Sin nombre')}</td><td><button class="btn sm" type="button" data-tel="${esc(r.telefono)}">Abrir</button></td></tr>`).join('');
   return `${periodBar()}${d.ranking.length ? `<div class="grid3">
@@ -383,7 +430,17 @@ async function vOrds() {
 async function vAudit() {
   const [d, st] = await Promise.all([api('audit', per()), S.meses ? null : api('stats', per())]);
   if (st) { S.meses = st.meses; S.pruebasOcultas = Number(st.pruebas_ocultas) || 0; }
-  after = () => { /* los detalles de concejales son <details>, sin JS */ };
+  after = () => {
+    const v = $('#view'), cards = $$('section.card', v), card = (t) => cards.find((c) => c.querySelector('h2')?.textContent === t);
+    const barras = (t, f, pre) => card(t) && $$('.bar-row', card(t)).forEach((el) => { const n = el.querySelector('span').textContent; Drill.tap(el, 'Ver ' + n, () => verMensajes(pre + n, (m) => esTexto(m) && f(m) === n)); });
+    barras('Qué preguntan más', temaDe, 'Preguntaron por: '); barras('Qué responde más el Asistente', respDe, 'Respuesta: ');
+    $$('details.ej', v).forEach((el, i) => { const c = d.concejales[i], ap = llano(c.nombre.trim().split(/\s+/).pop()), re = new RegExp('(^|[^a-z0-9_])' + ap.replace(/[^a-z0-9]/g, '') + '($|[^a-z0-9_])');
+      el.insertAdjacentHTML('beforeend', '<button type="button" class="btn sm" style="margin:8px 0">Ver quiénes preguntaron</button>');
+      el.lastElementChild.addEventListener('click', () => verMensajes(`Preguntaron por ${c.nombre}`, (m) => esTexto(m) && re.test(llano(m.mensaje_usuario)))); });
+    $$('tbody tr', card('Preguntas que se repiten') || document.createElement('div')).forEach((tr, i) => { const q = d.repetidas[i].pregunta; Drill.tap(tr.cells[0], 'Ver quiénes', () => verMensajes(q, (m) => esTexto(m) && clavePreg(m.mensaje_usuario).slice(0, 130) === clavePreg(q).slice(0, 130))); tr.cells[0].style.textDecoration = 'underline'; });
+    $$('article.qa', v).forEach((el, i) => { const r = d.sin_respuesta[i]; Drill.tap(el, 'Abrir la conversación', () => verMensajes('No supo responder', (m) => m.created_at === r.created_at)); });
+    $$('tbody tr', card('Mes a mes') || document.createElement('div')).forEach((tr, i) => { const m = d.meses[i].mes; Drill.tap(tr.cells[0], 'Ver ese mes', () => { S.mes = m; store.set('concejo_mes', m); route(); scrollTo(0, 0); }); tr.cells[0].style.textDecoration = 'underline'; });
+  };
   const pct = (n, t) => (t ? Math.round((n / t) * 1000) / 10 : 0).toString().replace('.', ',') + ' %';
   const nConc = (d.temas.find((t) => t.label === 'Concejales y autoridades') || { n: 0 }).n;
   const conc = d.concejales.map((c, i) => `<details class="ej"><summary><span class="pos">${i + 1}</span><b>${esc(c.nombre)}</b><span class="tag">${esc(c.bloque || '')}</span><span class="cnt">${num(c.n)} preguntas · ${num(c.vecinos)} vecinos</span></summary>
@@ -445,7 +502,7 @@ async function openDrawer(tel) {
     paintDrawer(c);
   } catch (e) { if (!e.auth) $('.dr-body', dr).innerHTML = '<div class="empty">No pudimos cargar el detalle.</div>'; }
 }
-function closeDrawer() { S.openTel = null; const d = $('#drawer'); d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); d.inert = true; $('#scrim').hidden = true; }
+function closeDrawer() { S.openTel = null; const d = $('#drawer'); d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); d.inert = true; $('#scrim').hidden = true; Drill.back(); }
 function headHTML(r) {
   const wa = `https://wa.me/${esc(r.telefono)}`;
   return `<div class="dr-h"><div class="dr-top"><span class="ava h${hue(r.telefono)}">${esc(initials(r))}</span><div style="flex:1;min-width:0"><h2>${esc(r.nombre || 'Sin nombre')}</h2><small>${esc(phoneFmt(r.telefono))}${r.barrio ? ' · B.º ' + esc(r.barrio) : ''}${r.es_prueba ? ' · número de prueba' : ''}</small></div><button class="icon-btn" id="drClose" type="button" aria-label="Cerrar">${ico('x', 20)}</button></div>
@@ -532,7 +589,7 @@ function init() {
   $('#opCancel').addEventListener('click', closePop);
   $('#opForm').addEventListener('submit', (e) => { e.preventDefault(); const v = $('#opInput').value.trim(); if (!v) return; S.op = v; store.set('concejo_op', v); paintOp(); const f = $('#opPop')._after; closePop(); if (f) f(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { if (!$('#opPop').hidden) closePop(); else if (S.openTel) closeDrawer(); } });
-  addEventListener('hashchange', () => { closeDrawer(); route(); });
+  addEventListener('hashchange', () => { Drill.reset(); closeDrawer(); route(); });
   setInterval(() => { if (!S.token || document.hidden || S.openTel || !$('#opPop').hidden) return; if (document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName)) return; render(true); }, POLL_MS);
   if (S.token) { unlock(); route(); } else lock();
 }
