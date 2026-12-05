@@ -230,6 +230,16 @@ function afterRender() { if (after) { const f = after; after = null; f(); } }
 
 /* ---------- Resumen ---------- */
 const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+/* todos los días del mes (hasta hoy si es el mes en curso): los días sin mensajes se ven en 0, no desaparecen */
+function diasDelMes(mes, diario) {
+  const [y, m] = mes.split('-').map(Number), ult = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const hoy = new Date(Date.now() - 3 * 36e5), esActual = hoy.getUTCFullYear() === y && hoy.getUTCMonth() + 1 === m;
+  const hasta = esActual ? hoy.getUTCDate() : ult, por = {};
+  (diario || []).forEach((d) => { por[String(d.dia).slice(0, 10)] = d; });
+  return Array.from({ length: hasta }, (_, i) => { const k = `${mes}-${String(i + 1).padStart(2, '0')}`; return por[k] || { dia: k, mensajes: 0, vecinos: 0 }; });
+}
+/* links del chat: se escapa primero y después se convierten las direcciones en enlaces tocables */
+const linkify = (t) => esc(t).replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)»”"']/g, (u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`);
 function barsHTML(items, key, max) {
   if (!items.length) return '<div class="empty">Sin datos en este período.</div>';
   const top = Math.max(...items.map((i) => Number(i[key])), 1);
@@ -248,10 +258,10 @@ async function vResumen() {
     const base = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false }, ticks: { color: tick, maxRotation: 0, autoSkip: true } }, y: { beginAtZero: true, grid: { color: grid }, ticks: { color: tick, precision: 0 } } } };
     const c1 = $('#chDiario'), c2 = $('#chHoras');
     if (c1) {
-      const rows = S.mes ? s.diario : s.meses.map((m) => ({ dia: m.mes, mensajes: m.mensajes, vecinos: m.vecinos }));
+      const rows = S.mes ? diasDelMes(S.mes, s.diario) : s.meses.map((m) => ({ dia: m.mes, mensajes: m.mensajes, vecinos: m.vecinos }));
       S.charts.push(new Chart(c1, { type: S.mes ? 'bar' : 'line', data: { labels: rows.map((r) => S.mes ? Number(String(r.dia).slice(8, 10)) : cap(MESES[Number(r.dia.slice(5)) - 1]).slice(0, 3)),
-        datasets: [{ label: 'Vecinos', data: rows.map((r) => r.vecinos), backgroundColor: cssv('--sky'), borderColor: cssv('--sky'), borderRadius: 4, tension: .3 },
-          { label: 'Mensajes', data: rows.map((r) => r.mensajes), backgroundColor: cssv('--c1'), borderColor: cssv('--c1'), borderRadius: 4, tension: .3 }] },
+        datasets: [{ label: 'Vecinos', data: rows.map((r) => r.vecinos), backgroundColor: cssv('--ch-v'), borderColor: cssv('--ch-v'), borderRadius: 4, tension: .3 },
+          { label: 'Mensajes', data: rows.map((r) => r.mensajes), backgroundColor: cssv('--ch-m'), borderColor: cssv('--ch-m'), borderRadius: 4, tension: .3 }] },
         options: { ...base, plugins: { legend: { display: true, labels: { color: tick, boxWidth: 12 } } } } }));
     }
     if (c2) {
@@ -268,7 +278,7 @@ async function vResumen() {
     ${kp(s.mediaciones, 'Mediaciones ofrecidas', '#/derivaciones')}
     ${kp(s.propuestas, 'Propuestas al Buzón', '#/buzon')}
     ${kp(s.ordenanzas, 'Ordenanzas consultadas', '#/ordenanzas')}
-    ${kp(s.sin_atender, 'Sin atender (derivados / propuestas)', '#/vecinos', Number(s.sin_atender) ? 'alert' : '')}
+    ${kp(s.sin_atender, 'Sin atender (derivados o sin resolver)', '#/vecinos', Number(s.sin_atender) ? 'alert' : '')}
   </div>
   ${hayDatos ? `<div class="grid2">
     <section class="card"><h2>${S.mes ? 'Actividad por día' : 'Actividad por mes'}</h2><p class="sub">Vecinos distintos y mensajes ${esc(enPeriodo())}</p><div class="chart"><canvas id="chDiario" role="img" aria-label="Actividad ${esc(enPeriodo())}"></canvas></div></section>
@@ -276,7 +286,7 @@ async function vResumen() {
   </div>
   <div class="grid3">
     <section class="card"><h2>Horarios de consulta</h2><p class="sub">Mensajes por hora del día (hora de Jujuy)</p><div class="chart"><canvas id="chHoras" role="img" aria-label="Mensajes por hora"></canvas></div></section>
-    <section class="card"><h2>Tipo de mensaje</h2><p class="sub">Cómo escriben los vecinos</p>${barsHTML(tiposItems, 'n', 6)}
+    <section class="card"><h2>Tipo de mensaje</h2><p class="sub">Cómo escriben los vecinos</p>${donutHTML(tiposItems.map((i) => ({ label: i.label, value: i.n, color: ({ texto: 'var(--dn-1)', audio: 'var(--dn-2)', imagen: 'var(--dn-3)' })[String(i.label).toLowerCase()] || 'var(--dn-4)' })), { centro: 'mensajes', titulo: 'Tipo de mensaje' })}
       <p class="note">El Asistente atiende todos los días a toda hora. Los audios y fotos también se entienden.</p></section>
   </div>` : `<section class="card"><div class="empty">${ico('empty', 44)}No hay consultas ${esc(enPeriodo())}${S.pruebas ? '' : ' de vecinos (las pruebas del equipo están ocultas)'}.</div></section>`}`;
 }
@@ -362,8 +372,8 @@ async function vOrds() {
   const rk = d.ranking.map((r) => `<tr><td><b>N.º ${esc(r.numero)}</b></td><td class="n">${num(r.n)}</td><td class="n">${num(r.vecinos)}</td><td>${esc(txtFecha(r.ultima))}</td></tr>`).join('');
   const rc = d.recientes.map((r) => `<tr><td>${esc(txtFecha(r.fecha))}</td><td><b>N.º ${esc(r.numero)}</b></td><td>${esc(r.nombre || 'Sin nombre')}</td><td><button class="btn sm" type="button" data-tel="${esc(r.telefono)}">Abrir</button></td></tr>`).join('');
   return `${periodBar()}${d.ranking.length ? `<div class="grid3">
-  <section class="card"><h2>Las más consultadas</h2><p class="sub">Número de ordenanza y cuántos vecinos la pidieron</p><div class="scroll-x"><table class="t"><thead><tr><th>Ordenanza</th><th class="n">Veces</th><th class="n">Vecinos</th><th>Última</th></tr></thead><tbody>${rk}</tbody></table></div></section>
-  <section class="card"><h2>Consultas recientes</h2><p class="sub">Lo último que pidió cada vecino por número</p><div class="scroll-x"><table class="t"><thead><tr><th>Cuándo</th><th>Ordenanza</th><th>Vecino</th><th></th></tr></thead><tbody>${rc}</tbody></table></div></section></div>`
+  <section class="card"><h2>Las más consultadas</h2><p class="sub">Número de ordenanza y cuántos vecinos la pidieron</p><div class="scroll-x" tabindex="0" role="region" aria-label="Tabla desplazable"><table class="t"><thead><tr><th>Ordenanza</th><th class="n">Veces</th><th class="n">Vecinos</th><th>Última</th></tr></thead><tbody>${rk}</tbody></table></div></section>
+  <section class="card"><h2>Consultas recientes</h2><p class="sub">Lo último que pidió cada vecino por número</p><div class="scroll-x" tabindex="0" role="region" aria-label="Tabla desplazable"><table class="t"><thead><tr><th>Cuándo</th><th>Ordenanza</th><th>Vecino</th><th></th></tr></thead><tbody>${rc}</tbody></table></div></section></div>`
     : `<div class="empty">${ico('empty', 40)}Nadie consultó una ordenanza por número ${esc(enPeriodo())}.</div>`}
   <p class="note">Se registra cuando el vecino pide una ordenanza por su número. Las búsquedas por tema no se cuentan acá.</p>`;
 }
@@ -396,10 +406,10 @@ async function vAudit() {
   </div>
   <section class="card" style="margin-bottom:14px"><h2>Concejales más consultados</h2><p class="sub">Veces que los vecinos nombraron a cada concejal (por apellido). Tocá uno para ver qué preguntaron.</p>${conc || '<div class="empty">Nadie nombró a un concejal en este período.</div>'}</section>
   <div class="grid3">
-    <section class="card"><h2>Preguntas que se repiten</h2><p class="sub">Mismo texto, 2 veces o más</p>${rep ? `<div class="scroll-x"><table class="t"><thead><tr><th>Pregunta</th><th class="n">Veces</th><th class="n">Vecinos</th><th>Cómo respondió</th></tr></thead><tbody>${rep}</tbody></table></div>` : '<div class="empty">No hay preguntas repetidas.</div>'}</section>
+    <section class="card"><h2>Preguntas que se repiten</h2><p class="sub">Mismo texto, 2 veces o más</p>${rep ? `<div class="scroll-x" tabindex="0" role="region" aria-label="Tabla desplazable"><table class="t"><thead><tr><th>Pregunta</th><th class="n">Veces</th><th class="n">Vecinos</th><th>Cómo respondió</th></tr></thead><tbody>${rep}</tbody></table></div>` : '<div class="empty">No hay preguntas repetidas.</div>'}</section>
     <section class="card"><h2>Lo que no supo responder</h2><p class="sub">Respuestas donde dijo que no tiene la información. Son las que conviene cargar o revisar.</p>${sin || '<div class="empty">No hubo respuestas de este tipo.</div>'}</section>
   </div>
-  <section class="card"><h2>Mes a mes</h2><p class="sub">Todos los meses, sin importar el filtro</p><div class="scroll-x"><table class="t"><thead><tr><th>Mes</th><th class="n">Vecinos</th><th class="n">Mensajes</th><th class="n">Ordenanzas</th><th class="n">Concejales</th><th class="n">Sin información</th></tr></thead><tbody>${mm}</tbody></table></div></section>
+  <section class="card"><h2>Mes a mes</h2><p class="sub">Todos los meses, sin importar el filtro</p><div class="scroll-x" tabindex="0" role="region" aria-label="Tabla desplazable"><table class="t"><thead><tr><th>Mes</th><th class="n">Vecinos</th><th class="n">Mensajes</th><th class="n">Ordenanzas</th><th class="n">Concejales</th><th class="n">Sin información</th></tr></thead><tbody>${mm}</tbody></table></div></section>
   <p class="note">Los temas y tipos de respuesta se clasifican automáticamente por palabras clave: sirven de guía, no son un dato exacto. «Otras» agrupa lo que no encaja en ninguna categoría.</p>`;
 }
 
@@ -426,7 +436,7 @@ async function openDrawer(tel) {
   S.openTel = tel; dTab = 'chat';
   const dr = $('#drawer'), base = S.rows.get(tel) || { telefono: tel };
   dr.innerHTML = headHTML(base) + '<div class="dr-body">' + skel(3) + '</div>';
-  dr.classList.add('open'); dr.setAttribute('aria-hidden', 'false'); $('#scrim').hidden = false; dr.focus?.();
+  dr.classList.add('open'); dr.setAttribute('aria-hidden', 'false'); dr.inert = false; $('#scrim').hidden = false; dr.focus?.();
   bindHead(dr);
   try {
     const d = await api('detail', { telefono: tel });
@@ -435,7 +445,7 @@ async function openDrawer(tel) {
     paintDrawer(c);
   } catch (e) { if (!e.auth) $('.dr-body', dr).innerHTML = '<div class="empty">No pudimos cargar el detalle.</div>'; }
 }
-function closeDrawer() { S.openTel = null; const d = $('#drawer'); d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); $('#scrim').hidden = true; }
+function closeDrawer() { S.openTel = null; const d = $('#drawer'); d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); d.inert = true; $('#scrim').hidden = true; }
 function headHTML(r) {
   const wa = `https://wa.me/${esc(r.telefono)}`;
   return `<div class="dr-h"><div class="dr-top"><span class="ava h${hue(r.telefono)}">${esc(initials(r))}</span><div style="flex:1;min-width:0"><h2>${esc(r.nombre || 'Sin nombre')}</h2><small>${esc(phoneFmt(r.telefono))}${r.barrio ? ' · B.º ' + esc(r.barrio) : ''}${r.es_prueba ? ' · número de prueba' : ''}</small></div><button class="icon-btn" id="drClose" type="button" aria-label="Cerrar">${ico('x', 20)}</button></div>
@@ -464,8 +474,8 @@ function paintBody() {
       const k = dayKey(new Date(m.created_at)); if (k !== last) { h += `<span class="day">${esc(dayLabel(m.created_at))}</span>`; last = k; }
       const adj = m.tipo_mensaje !== 'text' ? `[${m.tipo_mensaje === 'audio' ? 'Audio' : m.tipo_mensaje === 'image' ? 'Imagen' : m.tipo_mensaje}]` : '';
       const txt = m.mensaje_usuario || adj;
-      if (txt) h += `<div class="msg in">${esc(txt)}<small>${esc(hhmm(new Date(m.created_at)))}</small></div>`;
-      if (m.respuesta_ai) h += `<div class="msg out">${esc(m.respuesta_ai)}<small>Asistente · ${esc(hhmm(new Date(m.created_at)))}</small></div>`;
+      if (txt) h += `<div class="msg in">${linkify(txt)}<small>${esc(hhmm(new Date(m.created_at)))}</small></div>`;
+      if (m.respuesta_ai) h += `<div class="msg out">${linkify(m.respuesta_ai)}<small>Asistente · ${esc(hhmm(new Date(m.created_at)))}</small></div>`;
     });
     b.innerHTML = h || '<div class="empty">Sin mensajes.</div>';
     b.scrollTop = b.scrollHeight;
@@ -528,3 +538,24 @@ function init() {
 }
 init();
 })();
+
+/* Anillo (05/12): parte de un total, 2 a 4 partes. Hueco de 2px entre partes, total en el centro, leyenda con número y %,
+   detalle al pasar el mouse (title) y descripción para lectores de pantalla. Colores: variables CSS validadas (dataviz). */
+function donutHTML(items, o) {
+  o = o || {};
+  const fmt = (n) => Number(n || 0).toLocaleString('es-AR');
+  const xs = items.filter((i) => Number(i.value) > 0), total = o.total != null ? Number(o.total) : xs.reduce((t, i) => t + Number(i.value), 0);
+  const pct = (v) => (total ? (v / total < 0.01 && v > 0 ? '<1' : String(Math.round((v / total) * 100))) : '0') + '%';
+  const R = 52, C = 2 * Math.PI * R, gap = xs.length > 1 ? 2.2 : 0;
+  let off = 0;
+  const arcs = xs.map((i) => {
+    const full = (Number(i.value) / (total || 1)) * C, len = Math.max(0.6, full - gap);
+    const a = `<circle class="dn-arc" cx="60" cy="60" r="${R}" fill="none" stroke="${i.color}" stroke-width="16" stroke-dasharray="${len.toFixed(2)} ${C.toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 60 60)"><title>${dnEsc(i.label)}: ${fmt(i.value)} (${pct(i.value)})</title></circle>`;
+    off += full; return a;
+  }).join('');
+  const aria = (o.titulo ? o.titulo + ': ' : '') + items.map((i) => `${i.label} ${fmt(i.value)} (${pct(Number(i.value))})`).join(', ');
+  return `<div class="donut"><svg viewBox="0 0 120 120" role="img" aria-label="${dnEsc(aria)}"><circle cx="60" cy="60" r="${R}" fill="none" class="dn-track" stroke-width="16"/>${arcs}`
+    + `<text x="60" y="58" text-anchor="middle" class="dn-n">${fmt(total)}</text><text x="60" y="75" text-anchor="middle" class="dn-c">${dnEsc(o.centro || 'total')}</text></svg>`
+    + `<ul class="dn-leg">${items.map((i) => `<li><i style="background:${i.color}"></i><span>${dnEsc(i.label)}</span><b>${fmt(i.value)}</b><small>${pct(Number(i.value))}</small></li>`).join('')}</ul></div>`;
+}
+function dnEsc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }

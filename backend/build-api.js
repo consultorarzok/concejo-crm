@@ -153,7 +153,7 @@ SELECT json_build_object(
  'mediaciones', (SELECT count(*) FROM concejo_mediaciones WHERE ($4::boolean OR telefono !~ '^(549000|5493883299927$)') AND ($1 = '' OR left(fecha, 7) = $1)),
  'propuestas', (SELECT count(*) FROM concejo_propuestas_normativas WHERE ($4::boolean OR telefono !~ '^(549000|5493883299927$)') AND ($1 = '' OR left(fecha, 7) = $1)),
  'ordenanzas', (SELECT count(*) FROM concejo_ordenanzas_consultadas WHERE ($4::boolean OR "Telefono" !~ '^(549000|5493883299927$)') AND ($1 = '' OR left("Fecha", 7) = $1)),
- 'sin_atender', (SELECT count(*) FROM a WHERE atencion = 'no_atendido' AND (derivs > 0 OR propuestas > 0 OR mediaciones > 0)),
+ 'sin_atender', (SELECT count(*) FROM a WHERE atencion = 'no_atendido'),
  'atendidos', (SELECT count(*) FROM a WHERE atencion = 'atendido'),
  'pruebas_ocultas', (SELECT count(*) FROM concejo_crm_v WHERE es_prueba),
  'meses', (SELECT COALESCE(json_agg(m ORDER BY m.mes), '[]'::json) FROM (SELECT to_char(created_at AT TIME ZONE 'America/Argentina/Jujuy', 'YYYY-MM') AS mes, count(*) AS mensajes, count(DISTINCT telefono) AS vecinos FROM concejo_conversaciones WHERE ($4::boolean OR telefono !~ '^(549000|5493883299927$)') GROUP BY 1) m),
