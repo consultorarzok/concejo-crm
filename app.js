@@ -35,7 +35,15 @@ function dayLabel(iso) {
   const d = new Date(iso), now = new Date();
   if (dayKey(d) === dayKey(now)) return 'Hoy';
   if (dayKey(d) === dayKey(new Date(now - 864e5))) return 'Ayer';
-  return fmt(d, { weekday: 'long', day: 'numeric', month: 'long' });
+  const anio = d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {};
+  return fmt(d, { weekday: 'long', day: 'numeric', month: 'long', ...anio });
+}
+/* hora de un mensaje: sola si es de hoy; si no, con la fecha ("14 ago · 14:11"), para que una charla vieja no parezca de hoy */
+function msgStamp(iso) {
+  const d = new Date(iso), now = new Date();
+  if (dayKey(d) === dayKey(now)) return hhmm(d);
+  const anio = d.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {};
+  return `${fmt(d, { day: 'numeric', month: 'short', ...anio }).replace('.', '')} · ${hhmm(d)}`;
 }
 /* "2026-10-23 18:48" (texto en hora Jujuy) → "23 oct 18:48" */
 function txtFecha(t) {
@@ -531,8 +539,8 @@ function paintBody() {
       const k = dayKey(new Date(m.created_at)); if (k !== last) { h += `<span class="day">${esc(dayLabel(m.created_at))}</span>`; last = k; }
       const adj = m.tipo_mensaje !== 'text' ? `[${m.tipo_mensaje === 'audio' ? 'Audio' : m.tipo_mensaje === 'image' ? 'Imagen' : m.tipo_mensaje}]` : '';
       const txt = m.mensaje_usuario || adj;
-      if (txt) h += `<div class="msg in">${linkify(txt)}<small>${esc(hhmm(new Date(m.created_at)))}</small></div>`;
-      if (m.respuesta_ai) h += `<div class="msg out">${linkify(m.respuesta_ai)}<small>Asistente · ${esc(hhmm(new Date(m.created_at)))}</small></div>`;
+      if (txt) h += `<div class="msg in">${linkify(txt)}<small>${esc(msgStamp(m.created_at))}</small></div>`;
+      if (m.respuesta_ai) h += `<div class="msg out">${linkify(m.respuesta_ai)}<small>Asistente · ${esc(msgStamp(m.created_at))}</small></div>`;
     });
     b.innerHTML = h || '<div class="empty">Sin mensajes.</div>';
     b.scrollTop = b.scrollHeight;
