@@ -156,7 +156,7 @@ const VIEWS = {
   resumen: { t: 'Resumen', s: 'Qué está pasando con las consultas al Asistente', i: 'grid' },
   vecinos: { t: 'Vecinos', s: 'Quienes escribieron al WhatsApp del Concejo', i: 'users' },
   derivaciones: { t: 'Derivados', s: 'Coordinación, mediaciones y audiencias', i: 'hand' },
-  buzon: { t: 'Buzón', s: 'Propuestas «Tu norma, tu ciudad»', i: 'mail' },
+  buzon: { t: 'Buzón', s: 'Reclamos, pedidos y propuestas de los vecinos', i: 'mail' },
   ordenanzas: { t: 'Ordenanzas', s: 'Qué ordenanzas consultan los vecinos', i: 'scroll' },
   auditoria: { t: 'Auditoría', s: 'Cómo responde el Asistente y qué se le pregunta', i: 'eye' },
   marca: { t: 'Manual de marca', s: 'Identidad visual del Concejo Deliberante', i: 'palette' },
@@ -405,15 +405,33 @@ async function vDeriv() {
 }
 
 /* ---------- Buzón ---------- */
+/* ordena cada pedido por tipo y por tema, con las palabras que usó el vecino */
+const BUZ_TEMA = [['Agua y cloacas', /cloaca|agua de red|falta de agua|sin agua|perdida de agua|comparten (el )?agua/], ['Seguridad', /insegur|robo|drog|narco|pelea|asalt/], ['Tránsito y transporte', /semaforo|reductor|lomo de burro|transito|colectivo|transporte|estacion(a|ad)|moto|velocidad/], ['Luz y alumbrado', /alumbrad|iluminacion|luz|luces|luminaria|oscur/], ['Calles y veredas', /bache|pozo|cordon|cuneta|asfalt|paviment|nivelad|maquina|vereda|arregl\w* la calle/], ['Árboles', /arbol|poda|ramas/], ['Basura y limpieza', /basura|basural|residuo|limpi|canal|suci/], ['Plazas y deportes', /plaza|plazoleta|cancha|polideportivo|juegos/], ['Animales', /perro|gato|mascota|animal/]];
+const buzTema = (r) => { const t = llano(`${r.problema || ''} ${/^sin propuesta/i.test(r.norma_propuesta || '') ? '' : r.norma_propuesta || ''}`); return (BUZ_TEMA.find(([, x]) => x.test(t)) || ['Otros'])[0]; };
+const buzTipo = (r) => (/^retirada/i.test(r.estado_revision || '') ? 'Retirado' : !r.norma_propuesta || /^sin propuesta/i.test(r.norma_propuesta) ? 'Reclamo o pedido' : 'Propuesta de norma');
 async function vBuzon() {
-  const [rows, st] = await Promise.all([api('buzon', per()), S.meses ? null : api('stats', per())]);
+  const [todas, st] = await Promise.all([api('buzon', per()), S.meses ? null : api('stats', per())]);
   if (st) { S.meses = st.meses; S.pruebasOcultas = Number(st.pruebas_ocultas) || 0; }
-  after = () => $$('#view [data-tel]').forEach((b) => b.addEventListener('click', () => openDrawer(b.dataset.tel)));
-  const cards = rows.map((r) => `<article class="ic"><header><div class="who">${esc(r.nombre || 'Sin nombre')}<small>${esc(phoneFmt(r.telefono))}${r.barrio ? ' · B.º ' + esc(r.barrio) : ''}</small></div><span class="tag gold">${esc(r.estado_revision || 'Pendiente')}</span></header>
-    <p><b>Problema</b>${esc(r.problema || '—')}</p><p><b>Norma que propone</b>${esc(r.norma_propuesta || '—')}</p>
+  todas.forEach((r) => { r.tipo = buzTipo(r); r.tema = buzTema(r); });
+  const tipos = ['Reclamo o pedido', 'Propuesta de norma', 'Retirado'].filter((k) => todas.some((r) => r.tipo === k));
+  const temas = [...BUZ_TEMA.map(([k]) => k), 'Otros'].map((k) => [k, todas.filter((r) => r.tema === k).length]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]);
+  const fT = tipos.includes(S.buTipo) ? S.buTipo : '', fM = temas.some(([k]) => k === S.buTema) ? S.buTema : '';
+  const rows = todas.filter((r) => (!fT || r.tipo === fT) && (!fM || r.tema === fM));
+  after = () => {
+    $$('#view [data-tel]').forEach((b) => b.addEventListener('click', () => openDrawer(b.dataset.tel)));
+    $$('#view [data-bt]').forEach((b) => b.addEventListener('click', () => { S.buTipo = b.dataset.bt; render(true); }));
+    $$('#view [data-bm]').forEach((b) => b.addEventListener('click', () => { S.buTema = b.dataset.bm; render(true); }));
+  };
+  const chip = (a, k, l, n, on) => `<button class="chip" type="button" ${a}="${esc(k)}" aria-pressed="${on}">${esc(l)}<b>${n}</b></button>`;
+  const PL = { 'Reclamo o pedido': 'Reclamos y pedidos', 'Propuesta de norma': 'Propuestas de norma', Retirado: 'Retirados' };
+  const chips = todas.length ? `<div class="chips" role="group" aria-label="Tipo">${chip('data-bt', '', 'Todos', todas.length, !fT)}${tipos.map((k) => chip('data-bt', k, PL[k], todas.filter((r) => r.tipo === k).length, fT === k)).join('')}</div>
+  <div class="chips" role="group" aria-label="Tema">${chip('data-bm', '', 'Todos los temas', todas.length, !fM)}${temas.map(([k, n]) => chip('data-bm', k, k, n, fM === k)).join('')}</div>` : '';
+  const barrio = (b) => (!b || /^sin informar$/i.test(b) ? ' · Barrio sin informar' : /\d|esquina|calle/i.test(b) ? ' · ' + esc(b) : ' · B.º ' + esc(b));
+  const cards = rows.map((r) => `<article class="ic"><header><div class="who">${esc(r.nombre || 'Sin nombre')}<small>${esc(phoneFmt(r.telefono))}${barrio(r.barrio)}</small></div><span class="tag gold">${esc(r.estado_revision || 'Pendiente')}</span></header>
+    <p><b>${esc(r.tipo)}</b>${esc(r.tema)}</p><p><b>Qué pide o cuenta</b>${esc(r.problema || '—')}</p>${r.tipo === 'Propuesta de norma' ? `<p><b>Norma que propone</b>${esc(r.norma_propuesta)}</p>` : ''}
     <footer><span>${esc(txtFecha(r.fecha))}${r.es_prueba ? ' · prueba' : ''}</span><button class="btn sm" type="button" data-tel="${esc(r.telefono)}">Abrir vecino</button></footer></article>`).join('');
-  return `${periodBar()}${rows.length ? `<div class="cards">${cards}</div>` : `<div class="empty">${ico('empty', 40)}No hay propuestas ${esc(enPeriodo())}.</div>`}
-  <p class="note">Propuestas que los vecinos cargaron con el Buzón «Tu norma, tu ciudad». Coordinación General emite un informe cada 3 semanas.</p>`;
+  return `${periodBar()}${chips}${rows.length ? `<div class="cards">${cards}</div>` : `<div class="empty">${ico('empty', 40)}No hay pedidos ${esc(enPeriodo())}.</div>`}
+  <p class="note">Reclamos, pedidos y propuestas que contaron los vecinos. El Asistente los anota al momento, salvo que la persona diga que no. El tema se asigna solo, por las palabras del pedido. Coordinación General emite un informe cada 3 semanas.</p>`;
 }
 
 /* ---------- Ordenanzas ---------- */
