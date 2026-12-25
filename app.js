@@ -62,7 +62,7 @@ const initials = (r) => {
   return '#';
 };
 const hue = (t) => 1 + (Number(String(t).slice(-3)) % 6);
-const ATEN = { no_atendido: 'Sin atender', seguimiento: 'En seguimiento', atendido: 'Atendido' };
+const ATEN = { no_atendido: 'Falta contactar', seguimiento: 'En seguimiento', atendido: 'Atendido' };
 const ATEN_CLS = { no_atendido: 'no', seguimiento: 'seg', atendido: 'ok' };
 
 const IC = {
@@ -169,7 +169,7 @@ function buildNav() {
 }
 function paintNav() {
   $$('#nav a,#tabbar a').forEach((a) => { if (a.dataset.v === S.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-  $$('[data-b]').forEach((e) => { const n = S.badges[e.dataset.b] || 0; e.hidden = !n; e.textContent = n > 99 ? '99+' : n; e.title = n ? `${n} sin atender ${enPeriodo()}` : ''; });
+  $$('[data-b]').forEach((e) => { const n = S.badges[e.dataset.b] || 0; e.hidden = !n; e.textContent = n > 99 ? '99+' : n; e.title = n ? `${n} para contactar ${enPeriodo()}` : ''; });
 }
 function paintOp() {
   const n = S.op;
@@ -272,7 +272,7 @@ async function vResumen() {
     const v = $('#view');
     $$('.bar-row', v).forEach((el) => { const t = el.querySelector('span').textContent; Drill.tap(el, 'Ver ' + t, () => verLista(`Hablan de: ${t}`, async () => (await contactos()).filter((c) => String(c.tema ?? '') === t).map((c) => persona(c, c.ultimo_msg, rel(c.ultimo))))); });
     Drill.donut($('.donut', v), (label) => { const k = Object.keys(tipos).find((x) => tipos[x] === label) || label; verMensajes(`Mensajes de tipo ${label.toLowerCase()}`, (m) => m.tipo_mensaje === k); });
-    $$('a.kpi', v).forEach((a) => a.addEventListener('click', () => { const t = a.textContent; if (/Sin atender/.test(t)) { S.list.filtro = 'no_atendido'; S.list.page = 0; } else if (/Vecinos|Mensajes/.test(t)) { S.list.filtro = 'todos'; S.list.page = 0; } else if (/Mediaciones/.test(t)) S.deFiltro = 'mediacion'; else if (/Derivados/.test(t)) S.deFiltro = 'coordinacion'; }));
+    $$('a.kpi', v).forEach((a) => a.addEventListener('click', () => { const t = a.textContent; if (/Falta contactar/.test(t)) { S.list.filtro = 'no_atendido'; S.list.page = 0; } else if (/Vecinos|Mensajes/.test(t)) { S.list.filtro = 'todos'; S.list.page = 0; } else if (/Mediaciones/.test(t)) S.deFiltro = 'mediacion'; else if (/Derivados/.test(t)) S.deFiltro = 'coordinacion'; }));
     if (!window.Chart) return;
     const dark = curTheme() === 'dark', grid = dark ? 'rgba(255,255,255,.08)' : 'rgba(31,58,95,.08)', tick = dark ? '#a2afc0' : '#5d646d';
     const base = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false }, ticks: { color: tick, maxRotation: 0, autoSkip: true } }, y: { beginAtZero: true, grid: { color: grid }, ticks: { color: tick, precision: 0 } } } };
@@ -299,7 +299,7 @@ async function vResumen() {
     ${kp(s.mediaciones, 'Mediaciones ofrecidas', '#/derivaciones')}
     ${kp(s.propuestas, 'Propuestas al Buzón', '#/buzon')}
     ${kp(s.ordenanzas, 'Ordenanzas consultadas', '#/ordenanzas')}
-    ${kp(s.sin_atender, 'Sin atender (derivados o sin resolver)', '#/vecinos', Number(s.sin_atender) ? 'alert' : '')}
+    ${kp(s.sin_atender, 'Falta contactar (derivados o dudas pendientes)', '#/vecinos', Number(s.sin_atender) ? 'alert' : '')}
   </div>
   ${hayDatos ? `<div class="grid2">
     <section class="card"><h2>${S.mes ? 'Actividad por día' : 'Actividad por mes'}</h2><p class="sub">Vecinos distintos y mensajes ${esc(enPeriodo())}</p><div class="chart"><canvas id="chDiario" role="img" aria-label="Actividad ${esc(enPeriodo())}"></canvas></div></section>
@@ -365,7 +365,7 @@ function rowHTML(r) {
     <span class="lm" style="display:block">${esc(enCastellano(r.volvio && r.pend_msg ? r.pend_msg : (r.ultimo_msg || '')))}</span></span>
     <span class="rt"><span>${esc(rel(r.ultimo))}</span><span>${num(r.msgs)} msj</span><span>${esc(r.tema || '')}</span></span></button>`;
 }
-const FILTROS = [['todos', 'Todos'], ['no_atendido', 'Sin atender'], ['seguimiento', 'En seguimiento'], ['atendido', 'Atendidos'], ['derivado', 'Derivados'], ['propuesta', 'Propuestas'], ['mediacion', 'Mediaciones'], ['ordenanza', 'Ordenanzas']];
+const FILTROS = [['todos', 'Todos'], ['no_atendido', 'Falta contactar'], ['seguimiento', 'En seguimiento'], ['atendido', 'Atendidos'], ['derivado', 'Derivados'], ['propuesta', 'Propuestas'], ['mediacion', 'Mediaciones'], ['ordenanza', 'Ordenanzas']];
 async function vVecinos(my) {
   const L = S.list;
   const [d, st] = await Promise.all([api('list', { ...per(), q: L.q, filtro: L.filtro, orden: L.orden, page: L.page, size: L.size }), S.meses ? null : api('stats', per())]);
@@ -620,7 +620,7 @@ async function saveAten(a) {
   try {
     const r = await api('save', { telefono: tel, atencion: next, por: S.op });
     S.rows.set(tel, { ...cur, ...r }); paintDrawer(S.rows.get(tel));
-    toast(next === 'no_atendido' ? 'Marcado como sin atender' : `${ATEN[next]} por ${S.op}`);
+    toast(next === 'no_atendido' ? 'Marcado como falta contactar' : `${ATEN[next]} por ${S.op}`);
     if (S.view === 'vecinos' || S.view === 'resumen') render(true);
   } catch (e) { if (!e.auth) toast('No se pudo guardar. Probá de nuevo.'); }
 }
