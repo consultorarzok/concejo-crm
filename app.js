@@ -549,6 +549,14 @@ function paintDrawer(c) {
   $$('.dr-tabs button', dr).forEach((x) => x.setAttribute('aria-selected', String(x.dataset.t === dTab)));
   paintBody();
 }
+// Los avisos internos para el agente no son palabras del vecino: se muestran como etiqueta.
+function delVecino(t) {
+  if (!t) return t;
+  if (/^El vecino compartió una ubicación/.test(t)) return '[Envió una ubicación]';
+  const x = /^El vecino envió un mensaje de tipo '(\w+)' que no podés procesar/.exec(t);
+  if (x) return { location: '[Envió una ubicación]', contacts: '[Envió un contacto]', sticker: '[Envió un sticker]' }[x[1]] || '[Envió algo que no se puede abrir]';
+  return t.split(/(?:\\n|\s)*INSTRUCCIÓN PARA EL AGENTE/)[0].replace('⚠️ EL VECINO ENVIÓ UNA IMAGEN CLASIFICADA COMO EMERGENCIA. Descripción:', '⚠️ [Imagen de emergencia]');
+}
 function paintBody() {
   const b = $('.dr-body'), d = S.detail; if (!b || !d) return;
   if (dTab === 'chat') {
@@ -556,7 +564,7 @@ function paintBody() {
     d.mensajes.forEach((m) => {
       const k = dayKey(new Date(m.created_at)); if (k !== last) { h += `<span class="day">${esc(dayLabel(m.created_at))}</span>`; last = k; }
       const adj = m.tipo_mensaje !== 'text' ? `[${m.tipo_mensaje === 'audio' ? 'Audio' : m.tipo_mensaje === 'image' ? 'Imagen' : m.tipo_mensaje}]` : '';
-      const txt = m.mensaje_usuario || adj;
+      const txt = delVecino(m.mensaje_usuario) || adj;
       if (txt) h += `<div class="msg in">${linkify(txt)}<small>${esc(msgStamp(m.created_at))}</small></div>`;
       if (m.respuesta_ai) h += `<div class="msg out">${linkify(m.respuesta_ai)}<small>Asistente · ${esc(msgStamp(m.created_at))}</small></div>`;
     });
