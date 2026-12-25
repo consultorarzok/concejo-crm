@@ -457,7 +457,7 @@ async function vOrds() {
   <section class="card"><h2>Las más consultadas</h2><p class="sub">Número de ordenanza y cuántos vecinos la pidieron</p><div class="scroll-x" tabindex="0" role="region" aria-label="Tabla desplazable"><table class="t"><thead><tr><th>Ordenanza</th><th class="n">Veces</th><th class="n">Vecinos</th><th>Última</th></tr></thead><tbody>${rk}</tbody></table></div></section>
   <section class="card"><h2>Consultas recientes</h2><p class="sub">Lo último que pidió cada vecino por número</p><div class="scroll-x" tabindex="0" role="region" aria-label="Tabla desplazable"><table class="t"><thead><tr><th>Cuándo</th><th>Ordenanza</th><th>Vecino</th><th></th></tr></thead><tbody>${rc}</tbody></table></div></section></div>`
     : `<div class="empty">${ico('empty', 40)}Nadie consultó una ordenanza por número ${esc(enPeriodo())}.</div>`}
-  <p class="note">Se registra cuando el vecino pide una ordenanza por su número. Las búsquedas por tema no se cuentan acá.</p>`;
+  <p class="note">Se registra cada ordenanza que el Agente IA le muestra a un vecino. La tabla muestra hasta las 100 más consultadas.</p>`;
 }
 
 
@@ -487,8 +487,8 @@ async function vAudit() {
   if (!Number(d.mensajes)) return `${periodBar()}<section class="card"><div class="empty">${ico('empty', 44)}No hay consultas ${esc(enPeriodo())}${S.pruebas ? '' : ' de vecinos (las pruebas del equipo están ocultas)'}.</div></section>`;
   return `${periodBar()}
   <div class="kpis">
-    ${kp(num(d.mensajes), 'Mensajes ' + enPeriodo())}
-    ${kp(num(d.vecinos), 'Vecinos distintos')}
+    ${kp(num(d.mensajes), 'Mensajes escritos ' + enPeriodo() + ' (sin audios ni fotos)')}
+    ${kp(num(d.vecinos), 'Vecinos que escribieron texto')}
     ${kp(num(nConc), 'Preguntas sobre concejales')}
     ${kp(pct(d.no_supo, d.mensajes), 'Respuestas «no tengo la información»', Number(d.no_supo) ? 'alert' : '')}
   </div>
@@ -501,7 +501,7 @@ async function vAudit() {
     <section class="card"><h2>Preguntas que se repiten</h2><p class="sub">Mismo texto, 2 veces o más</p>${rep ? `<div class="scroll-x" tabindex="0" role="region" aria-label="Tabla desplazable"><table class="t"><thead><tr><th>Pregunta</th><th class="n">Veces</th><th class="n">Vecinos</th><th>Cómo respondió</th></tr></thead><tbody>${rep}</tbody></table></div>` : '<div class="empty">No hay preguntas repetidas.</div>'}</section>
     <section class="card"><h2>Lo que no supo responder</h2><p class="sub">Respuestas donde dijo que no tiene la información. Son las que conviene cargar o revisar.</p>${sin || '<div class="empty">No hubo respuestas de este tipo.</div>'}</section>
   </div>
-  <section class="card"><h2>Mes a mes</h2><p class="sub">Todos los meses, sin importar el filtro</p><div class="scroll-x" tabindex="0" role="region" aria-label="Tabla desplazable"><table class="t"><thead><tr><th>Mes</th><th class="n">Vecinos</th><th class="n">Mensajes</th><th class="n">Ordenanzas</th><th class="n">Concejales</th><th class="n">Sin información</th></tr></thead><tbody>${mm}</tbody></table></div></section>
+  <section class="card"><h2>Mes a mes</h2><p class="sub">Todos los meses, sin importar el filtro. Solo mensajes escritos (sin audios ni fotos)</p><div class="scroll-x" tabindex="0" role="region" aria-label="Tabla desplazable"><table class="t"><thead><tr><th>Mes</th><th class="n">Vecinos</th><th class="n">Mensajes</th><th class="n">Ordenanzas</th><th class="n">Concejales</th><th class="n">Sin información</th></tr></thead><tbody>${mm}</tbody></table></div></section>
   <p class="note">Los temas y tipos de respuesta se clasifican automáticamente por palabras clave: sirven de guía, no son un dato exacto. «Otras» agrupa lo que no encaja en ninguna categoría.</p>`;
 }
 
