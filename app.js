@@ -566,21 +566,42 @@ function delVecino(t) {
   if (x) return { location: '[Envió una ubicación]', contacts: '[Envió un contacto]', sticker: '[Envió un sticker]' }[x[1]] || '[Envió algo que no se puede abrir]';
   return t.split(/(?:\\n|\s)*INSTRUCCIÓN PARA EL AGENTE/)[0].replace('⚠️ EL VECINO ENVIÓ UNA IMAGEN CLASIFICADA COMO EMERGENCIA. Descripción:', '⚠️ [Imagen de emergencia]');
 }
+// las fotos se guardan segundos antes que el mensaje: van con el mensaje de imagen más cercano
+function fotosDe(m, fotos, usadas) {
+  if (m.tipo_mensaje !== 'image') return '';
+  const t = new Date(m.created_at).getTime();
+  return (fotos || []).filter((f) => { const d = t - new Date(f.created_at).getTime(); return !usadas.has(f.id) && d > -60000 && d < 300000 && /^[A-Za-z0-9+/=]+$/.test(f.datos || ''); }).map((f) => {
+    usadas.add(f.id);
+    const mime = f.datos.startsWith('iVBOR') ? 'png' : f.datos.startsWith('UklGR') ? 'webp' : 'jpeg';
+    return `<button type="button" class="foto" aria-label="Ver la foto en grande"><img src="data:image/${mime};base64,${f.datos}" alt="Foto que mandó el vecino"></button>`;
+  }).join('');
+}
+function verFoto(src) {
+  const o = document.createElement('button'); o.type = 'button'; o.className = 'foto-grande'; o.setAttribute('aria-label', 'Cerrar la foto');
+  o.innerHTML = '<img alt="Foto que mandó el vecino">'; o.firstChild.src = src;
+  o.addEventListener('click', () => o.remove());
+  o.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); o.remove(); } });
+  document.body.appendChild(o); o.focus();
+}
 function paintBody() {
   const b = $('.dr-body'), d = S.detail; if (!b || !d) return;
   if (dTab === 'chat') {
     let last = '', h = '';
+    const usadas = new Set();
     d.mensajes.forEach((m) => {
       const k = dayKey(new Date(m.created_at)); if (k !== last) { h += `<span class="day">${esc(dayLabel(m.created_at))}</span>`; last = k; }
       const adj = m.tipo_mensaje !== 'text' ? `[${TIPOS[m.tipo_mensaje] || m.tipo_mensaje}]` : '';
       // un seguimiento lo manda el equipo: no hay mensaje del vecino que mostrar
       const delEquipo = m.tipo_mensaje === 'seguimiento';
       const txt = delEquipo ? '' : delVecino(m.mensaje_usuario) || adj;
-      if (txt) h += `<div class="msg in">${linkify(txt)}<small>${esc(msgStamp(m.created_at))}</small></div>`;
+      const foto = fotosDe(m, d.fotos, usadas);
+      if (txt || foto) h += `<div class="msg in">${foto}${linkify(txt || '')}<small>${esc(msgStamp(m.created_at))}</small></div>`;
       if (m.respuesta_ai) h += `<div class="msg out">${linkify(m.respuesta_ai)}<small>${delEquipo ? 'Equipo' : 'Asistente'} · ${esc(msgStamp(m.created_at))}</small></div>`;
     });
     b.innerHTML = h || '<div class="empty">Sin mensajes.</div>';
     b.scrollTop = b.scrollHeight;
+    $$('.foto img', b).forEach((i) => i.addEventListener('load', () => { b.scrollTop = b.scrollHeight; }));
+    $$('.foto', b).forEach((x) => x.addEventListener('click', () => verFoto(x.firstElementChild.src)));
   } else if (dTab === 'notas') {
     b.innerHTML = `<form class="note-form" id="noteForm"><label class="sr" for="noteTxt">Nueva nota</label><textarea id="noteTxt" maxlength="2000" placeholder="Escribí lo que hablaron o lo que falta hacer…" required></textarea><button class="btn primary" type="submit">Guardar nota</button></form>
       ${d.notas.map((n) => `<div class="note-card">${esc(n.texto)}<small>${esc(n.autor || 'Equipo')} · ${esc(longDate(n.created_at))}</small></div>`).join('') || '<p class="note">Todavía no hay notas.</p>'}`;
