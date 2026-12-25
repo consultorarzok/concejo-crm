@@ -253,12 +253,20 @@ function barsHTML(items, key, max) {
   const top = Math.max(...items.map((i) => Number(i[key])), 1);
   return `<div class="bars">${items.slice(0, max || 8).map((i) => `<div class="bar-row"><span>${esc(i.label ?? i.tema)}</span><div class="track"><div class="fill" style="width:${Math.max(4, (Number(i[key]) / top) * 100)}%"></div></div><b>${num(i[key])}</b></div>`).join('')}</div>`;
 }
+/* nombres en castellano de cada tipo de mensaje */
+const TIPOS = { text: 'Texto', audio: 'Audio', image: 'Imagen', document: 'Documento', video: 'Video', sticker: 'Sticker', location: 'Ubicación', contacts: 'Contacto', unsupported: 'No compatible', seguimiento: 'Seguimiento', limite: 'Límite' };
+const enCastellano = (t) => String(t || '').replace(/^\[(\w+)\]$/, (x, k) => (TIPOS[k] ? `[${TIPOS[k]}]` : x));
+/* un número bloqueado queda guardado como derivación, pero nadie pidió hablar con Coordinación */
+const esBloqueo = (r) => /^NÚMERO BLOQUEADO/.test(r.motivo || '');
+const sinBot = (t) => String(t || '').replace(/\bel bot\b/gi, 'el Agente IA');
+
 async function vResumen() {
-  const s = await api('stats', per());
+  const [s, dv] = await Promise.all([api('stats', per()), api('derivs', per())]);
+  const aCoord = dv.filter((r) => r.tipo === 'coordinacion' && !esBloqueo(r)).length;
   S.meses = s.meses; S.pruebasOcultas = Number(s.pruebas_ocultas) || 0;
   S.badges.vecinos = Number(s.sin_atender) || 0; paintNav();
   const kp = (n, l, href, cls) => `<a class="kpi ${cls || ''}" href="${href}"><b>${num(n)}</b><span>${esc(l)}</span></a>`;
-  const tipos = { text: 'Texto', audio: 'Audio', image: 'Imagen', document: 'Documento', video: 'Video', sticker: 'Sticker' };
+  const tipos = TIPOS;
   const tiposItems = (s.tipos || []).map((t) => ({ label: tipos[t.tipo] || t.tipo, n: t.n }));
   after = () => {
     const v = $('#view');
@@ -287,7 +295,7 @@ async function vResumen() {
   <div class="kpis">
     ${kp(s.vecinos, 'Vecinos ' + enPeriodo(), '#/vecinos')}
     ${kp(s.mensajes, 'Mensajes ' + enPeriodo(), '#/vecinos')}
-    ${kp(s.derivaciones, 'Derivados a Coordinación', '#/derivaciones')}
+    ${kp(aCoord, 'Derivados a Coordinación', '#/derivaciones')}
     ${kp(s.mediaciones, 'Mediaciones ofrecidas', '#/derivaciones')}
     ${kp(s.propuestas, 'Propuestas al Buzón', '#/buzon')}
     ${kp(s.ordenanzas, 'Ordenanzas consultadas', '#/ordenanzas')}
@@ -327,7 +335,7 @@ async function mensajes(avisar) {
   gCache = { key, t: Date.now(), v }; return v;
 }
 const persona = (c, text, when) => ({ tel: c.telefono, name: c.nombre, phone: phoneFmt(c.telefono), text, when });
-const textoDe = (m) => (m.mensaje_usuario && ['text', 'audio'].includes(m.tipo_mensaje) ? m.mensaje_usuario : `[${m.tipo_mensaje}]`).slice(0, 140);
+const textoDe = (m) => (m.mensaje_usuario && ['text', 'audio'].includes(m.tipo_mensaje) ? m.mensaje_usuario : `[${TIPOS[m.tipo_mensaje] || m.tipo_mensaje}]`).slice(0, 140);
 function porPersona(ms) {
   const g = new Map(); ms.forEach((m) => { const k = m.c.telefono; if (!g.has(k)) g.set(k, []); g.get(k).push(m); });
   return [...g.values()].map((l) => persona(l[0].c, textoDe(l[0]), `${l.length} ${l.length === 1 ? 'mensaje' : 'mensajes'} · ${rel(l[0].created_at)}`));
@@ -354,7 +362,7 @@ function rowHTML(r) {
   if (r.es_prueba) tags.push('<span class="tag test">Prueba</span>');
   return `<button class="row" type="button" data-tel="${esc(r.telefono)}"><span class="ava h${hue(r.telefono)}">${esc(initials(r))}</span>
     <span style="min-width:0"><span class="nm">${esc(r.nombre || 'Sin nombre')} <span class="ph">${esc(phoneFmt(r.telefono))}</span>${tags.join('')}</span>
-    <span class="lm" style="display:block">${esc(r.volvio && r.pend_msg ? r.pend_msg : (r.ultimo_msg || ''))}</span></span>
+    <span class="lm" style="display:block">${esc(enCastellano(r.volvio && r.pend_msg ? r.pend_msg : (r.ultimo_msg || '')))}</span></span>
     <span class="rt"><span>${esc(rel(r.ultimo))}</span><span>${num(r.msgs)} msj</span><span>${esc(r.tema || '')}</span></span></button>`;
 }
 const FILTROS = [['todos', 'Todos'], ['no_atendido', 'Sin atender'], ['seguimiento', 'En seguimiento'], ['atendido', 'Atendidos'], ['derivado', 'Derivados'], ['propuesta', 'Propuestas'], ['mediacion', 'Mediaciones'], ['ordenanza', 'Ordenanzas']];
@@ -383,9 +391,10 @@ async function vVecinos(my) {
 function cacheRows(rows) { rows.forEach((r) => S.rows.set(r.telefono, { ...(S.rows.get(r.telefono) || {}), ...r })); }
 
 /* ---------- Derivados ---------- */
-const TIPO_D = { coordinacion: 'Coordinación', mediacion: 'Mediación', audiencia: 'Audiencia' };
+const TIPO_D = { coordinacion: 'Coordinación', mediacion: 'Mediación', audiencia: 'Audiencia', seguridad: 'Bloqueo de seguridad' };
 async function vDeriv() {
-  const [rows, st] = await Promise.all([api('derivs', per()), S.meses ? null : api('stats', per())]);
+  const [crudas, st] = await Promise.all([api('derivs', per()), S.meses ? null : api('stats', per())]);
+  const rows = crudas.map((r) => (esBloqueo(r) ? { ...r, tipo: 'seguridad' } : r));
   if (st) { S.meses = st.meses; S.pruebasOcultas = Number(st.pruebas_ocultas) || 0; }
   const n = (t) => rows.filter((r) => t === 'todos' || r.tipo === t).length;
   const list = rows.filter((r) => S.deFiltro === 'todos' || r.tipo === S.deFiltro);
@@ -394,10 +403,10 @@ async function vDeriv() {
     $$('.chip', v).forEach((b) => b.addEventListener('click', () => { S.deFiltro = b.dataset.f; render(true); }));
     $$('[data-tel]', v).forEach((b) => b.addEventListener('click', () => openDrawer(b.dataset.tel)));
   };
-  const chips = [['todos', 'Todos'], ['coordinacion', 'Coordinación'], ['mediacion', 'Mediaciones'], ['audiencia', 'Audiencias']].map(([k, l]) => `<button class="chip" type="button" data-f="${k}" aria-pressed="${S.deFiltro === k}">${l}<b>${n(k)}</b></button>`).join('');
+  const chips = [['todos', 'Todos'], ['coordinacion', 'Coordinación'], ['mediacion', 'Mediaciones'], ['audiencia', 'Audiencias'], ['seguridad', 'Bloqueos']].map(([k, l]) => `<button class="chip" type="button" data-f="${k}" aria-pressed="${S.deFiltro === k}">${l}<b>${n(k)}</b></button>`).join('');
   const cards = list.map((r) => `<article class="ic k-${esc(r.tipo)}"><header><div class="who">${esc(r.nombre || 'Sin nombre')}<small>${esc(phoneFmt(r.telefono))}${r.barrio ? ' · ' + esc(r.barrio) : ''}</small></div>
-    <span class="tag ${r.tipo === 'coordinacion' ? '' : 'gold'}">${TIPO_D[r.tipo]}</span></header>
-    <p><b>Consulta</b>${esc(r.detalle || '—')}</p><p><b>Motivo</b>${esc(r.motivo || '—')}</p>
+    <span class="tag ${r.tipo === 'coordinacion' ? '' : r.tipo === 'seguridad' ? 'no' : 'gold'}">${TIPO_D[r.tipo]}</span></header>
+    <p><b>Consulta</b>${esc(r.detalle || '—')}</p><p><b>Motivo</b>${esc(sinBot(r.motivo) || '—')}</p>
     <footer><span>${esc(r.cuando ? rel(r.cuando) : '—')}${r.es_prueba ? ' · prueba' : ''}</span><span style="display:flex;gap:8px;align-items:center"><span class="tag ${ATEN_CLS[r.atencion]}">${ATEN[r.atencion]}</span><button class="btn sm" type="button" data-tel="${esc(r.telefono)}">Abrir</button></span></footer></article>`).join('');
   return `${periodBar()}<div class="chips" role="group" aria-label="Tipo">${chips}</div>
   ${list.length ? `<div class="cards">${cards}</div>` : `<div class="empty">${ico('empty', 40)}No hay derivaciones ${esc(enPeriodo())}.</div>`}
@@ -412,7 +421,7 @@ const buzTipo = (r) => (/^retirada/i.test(r.estado_revision || '') ? 'Retirado' 
 async function vBuzon() {
   const [todas, st] = await Promise.all([api('buzon', per()), S.meses ? null : api('stats', per())]);
   if (st) { S.meses = st.meses; S.pruebasOcultas = Number(st.pruebas_ocultas) || 0; }
-  todas.forEach((r) => { r.tipo = buzTipo(r); r.tema = buzTema(r); });
+  todas.forEach((r) => { r.tipo = buzTipo(r); r.tema = buzTema(r); if (/^sin informar$/i.test(r.nombre || '')) r.nombre = ''; });
   const tipos = ['Reclamo o pedido', 'Propuesta de norma', 'Retirado'].filter((k) => todas.some((r) => r.tipo === k));
   const temas = [...BUZ_TEMA.map(([k]) => k), 'Otros'].map((k) => [k, todas.filter((r) => r.tema === k).length]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]);
   const fT = tipos.includes(S.buTipo) ? S.buTipo : '', fM = temas.some(([k]) => k === S.buTema) ? S.buTema : '';
@@ -469,7 +478,7 @@ async function vAudit() {
   };
   const pct = (n, t) => (t ? Math.round((n / t) * 1000) / 10 : 0).toString().replace('.', ',') + ' %';
   const nConc = (d.temas.find((t) => t.label === 'Concejales y autoridades') || { n: 0 }).n;
-  const conc = d.concejales.map((c, i) => `<details class="ej"><summary><span class="pos">${i + 1}</span><b>${esc(c.nombre)}</b><span class="tag">${esc(c.bloque || '')}</span><span class="cnt">${num(c.n)} preguntas · ${num(c.vecinos)} vecinos</span></summary>
+  const conc = d.concejales.map((c) => `<details class="ej"><summary><b>${esc(c.nombre)}</b><span class="tag">${esc(c.bloque || '')}</span><span class="cnt">${num(c.n)} preguntas · ${num(c.vecinos)} vecinos</span></summary>
     <ul>${(c.ejemplos || []).map((e) => `<li>${esc(e)}</li>`).join('')}</ul></details>`).join('');
   const rep = d.repetidas.map((r) => `<tr><td>${esc(r.pregunta)}</td><td class="n">${num(r.n)}</td><td class="n">${num(r.vecinos)}</td><td>${esc(r.respuesta || '')}</td></tr>`).join('');
   const sin = d.sin_respuesta.map((r) => `<article class="qa"><p class="q"><b>Vecino</b>${esc(r.pregunta)}</p><p class="a"><b>Asistente</b>${esc(r.respuesta)}</p><small>${esc(rel(r.created_at))}</small></article>`).join('');
@@ -563,10 +572,12 @@ function paintBody() {
     let last = '', h = '';
     d.mensajes.forEach((m) => {
       const k = dayKey(new Date(m.created_at)); if (k !== last) { h += `<span class="day">${esc(dayLabel(m.created_at))}</span>`; last = k; }
-      const adj = m.tipo_mensaje !== 'text' ? `[${m.tipo_mensaje === 'audio' ? 'Audio' : m.tipo_mensaje === 'image' ? 'Imagen' : m.tipo_mensaje}]` : '';
-      const txt = delVecino(m.mensaje_usuario) || adj;
+      const adj = m.tipo_mensaje !== 'text' ? `[${TIPOS[m.tipo_mensaje] || m.tipo_mensaje}]` : '';
+      // un seguimiento lo manda el equipo: no hay mensaje del vecino que mostrar
+      const delEquipo = m.tipo_mensaje === 'seguimiento';
+      const txt = delEquipo ? '' : delVecino(m.mensaje_usuario) || adj;
       if (txt) h += `<div class="msg in">${linkify(txt)}<small>${esc(msgStamp(m.created_at))}</small></div>`;
-      if (m.respuesta_ai) h += `<div class="msg out">${linkify(m.respuesta_ai)}<small>Asistente · ${esc(msgStamp(m.created_at))}</small></div>`;
+      if (m.respuesta_ai) h += `<div class="msg out">${linkify(m.respuesta_ai)}<small>${delEquipo ? 'Equipo' : 'Asistente'} · ${esc(msgStamp(m.created_at))}</small></div>`;
     });
     b.innerHTML = h || '<div class="empty">Sin mensajes.</div>';
     b.scrollTop = b.scrollHeight;
@@ -576,7 +587,7 @@ function paintBody() {
     $('#noteForm').addEventListener('submit', (e) => { e.preventDefault(); needOp(addNote); });
   } else {
     const L = (arr, f) => arr.length ? arr.map(f).join('') : '<span style="color:var(--muted)">Nada registrado.</span>';
-    b.innerHTML = `<div class="reg"><h3>Derivaciones a Coordinación</h3>${L(d.derivaciones, (x) => `<div><b>${esc(rel(x.created_at))}</b> · ${esc(x.consulta || '')}<br><small style="color:var(--muted)">${esc(x.motivo || '')}</small></div>`)}
+    b.innerHTML = `<div class="reg"><h3>Derivaciones a Coordinación</h3>${L(d.derivaciones, (x) => `<div><b>${esc(rel(x.created_at))}</b> · ${esc(x.consulta || '')}<br><small style="color:var(--muted)">${esc(sinBot(x.motivo))}</small></div>`)}
       <h3>Propuestas al Buzón</h3>${L(d.propuestas, (x) => `<div><b>${esc(txtFecha(x.fecha))}</b> · ${esc(x.problema || '')}<br><small style="color:var(--muted)">Propone: ${esc(x.norma_propuesta || '—')} · ${esc(x.estado_revision || '')}</small></div>`)}
       <h3>Mediaciones</h3>${L(d.mediaciones, (x) => `<div><b>${esc(txtFecha(x.fecha))}</b> · ${esc(x.tipo_conflicto || '')}<br><small style="color:var(--muted)">${esc(x.detalle || '')} → ${esc(x.derivado_a || '')}</small></div>`)}
       <h3>Ordenanzas consultadas</h3>${L(d.ordenanzas, (x) => `<div><b>N.º ${esc(x.numero)}</b> <small style="color:var(--muted)">${esc(txtFecha(x.fecha))}</small></div>`)}</div>`;
